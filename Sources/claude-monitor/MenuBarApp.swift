@@ -1,0 +1,394 @@
+import AppKit
+import MonitorCore
+
+/// The menu-bar item: a title with the waiting count, and one menu row per live session.
+final class MenuBarController: NSObject, NSMenuDelegate {
+    let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let monitor: Monitor
+    var wakeObserver: WakeObserver?
+    let focus = FocusController()
+    let focusQueue = DispatchQueue(label: "claude-monitor.focus")
+    var latest = Snapshot.empty
+    /// The items the menu shows now.
+    var shownItems: [MenuItemModel] = []
+    var menuOpen = false
+    var rebuildWhenClosed = false
+    /// The right-aligned tab stop each row's badge ends at, shared so the badges line up.
+    var badgeTab: CGFloat = 0
+    /// Tab titles by pid: read when the menu opens, when the sessions change, and once a minute.
+    var titles: [Int32: String] = [:]
+    let titleQueue = DispatchQueue(label: "claude-monitor.titles")
+    /// The read made when the menu is clicked runs here, so it never waits behind a background read.
+    let openTitleQueue = DispatchQueue(label: "claude-monitor.titles.open", attributes: .concurrent)
+    /// Numbers each title read; a result is applied only if no later read has started.
+    var titleGeneration = 0
+
+    init(monitor: Monitor) {
+        self.monitor = monitor
+        super.init()
+        statusItem.menu = NSMenu()
+        statusItem.menu?.delegate = self
+        render(Snapshot.empty)
+        monitor.onSnapshot = { [weak self] snapshot in
+            DispatchQueue.main.async { self?.render(snapshot) }
+        }
+        wakeObserver = WakeObserver(center: NSWorkspace.shared.notificationCenter) { [weak monitor] in
+            monitor?.sweepNowAsync()
+        }
+        monitor.start()
+    }
+
+    func render(_ snapshot: Snapshot) {
+        latest = snapshot
+        refreshTitlesIfDue(snapshot)
+        focus.keepMessages(for: Set(snapshot.sessions.map(\.pid)))
+        if let button = statusItem.button {
+            button.title = ""
+            button.attributedTitle = NSAttributedString(string: "")
+            button.image = snapshot.title.count.map(Self.waitingPill) ?? Self.restingMark
+            button.imagePosition = .imageOnly
+            button.toolTip = snapshot.title.count.map { "Claude Monitor: \($0) waiting" } ?? "Claude Monitor"
+        }
+        guard let menu = statusItem.menu else { return }
+        let items = MenuBuilder.items(snapshot: snapshot, messages: focus.messages, titles: titles)
+        switch MenuBuilder.update(from: shownItems, to: items, menuOpen: menuOpen) {
+        case .none: return
+        case .inPlace: updateInPlace(menu, items)
+        case .rebuild: rebuild(menu, items)
+        case .deferred: rebuildWhenClosed = true; return
+        }
+        shownItems = items
+    }
+
+    func rebuild(_ menu: NSMenu, _ items: [MenuItemModel]) {
+        badgeTab = Self.badgeTab(items)
+        menu.removeAllItems()
+        for item in items {
+            switch item {
+            case .session(let line):
+                let menuItem = NSMenuItem(title: line.title, action: #selector(rowClicked(_:)), keyEquivalent: "")
+                menuItem.target = self
+                configure(menuItem, line)
+                menu.addItem(menuItem)
+                if let message = line.message {
+                    let note = NSMenuItem(title: message, action: nil, keyEquivalent: "")
+                    note.indentationLevel = 1
+                    note.isEnabled = false
+                    menu.addItem(note)
+                }
+            case .info(let text):
+                let menuItem = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+                menuItem.isEnabled = false
+                menu.addItem(menuItem)
+            case .separator:
+                menu.addItem(.separator())
+            case .quit:
+                menu.addItem(NSMenuItem(title: "Quit Claude Monitor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
+            }
+        }
+    }
+
+    /// Same shape: walk the menu items alongside the models and change only their text.
+    func updateInPlace(_ menu: NSMenu, _ items: [MenuItemModel]) {
+        badgeTab = Self.badgeTab(items)
+        var index = 0
+        for item in items {
+            guard index < menu.items.count else { return }
+            let menuItem = menu.items[index]
+            switch item {
+            case .session(let line):
+                configure(menuItem, line)
+                if let message = line.message {
+                    index += 1
+                    if index < menu.items.count { menu.items[index].title = message }
+                }
+            case .info(let text):
+                menuItem.title = text
+            case .separator, .quit:
+                break
+            }
+            index += 1
+        }
+    }
+
+    /// Dot, title, suffix, detail, badge and tooltip of a session item.
+    func configure(_ item: NSMenuItem, _ line: SessionLine) {
+        item.representedObject = NSNumber(value: line.row.pid)
+        item.toolTip = line.tooltip
+        item.image = Self.dot(line.style, twoLine: line.subtitle != nil)
+        item.attributedTitle = Self.attributedTitle(line, tab: badgeTab)
+        item.badge = nil
+        if #available(macOS 14.4, *) { item.subtitle = nil }
+    }
+
+    /// The row's title: first line, badge at the right-aligned tab stop `tab`, and the tab title below.
+    static func attributedTitle(_ line: SessionLine, tab: CGFloat) -> NSAttributedString {
+        let title = firstLine(line)
+        let font = titleFont(line.style)
+        if let text = MenuBuilder.badgeText(line) {
+            let attachment = NSTextAttachment()
+            let image = badgeImage(text)
+            attachment.image = image
+            // Centre the capsule on the capitals of the title.
+            attachment.bounds = NSRect(
+                x: 0, y: ((font.capHeight - image.size.height) / 2).rounded(),
+                width: image.size.width, height: image.size.height)
+            title.append(NSAttributedString(string: "\t", attributes: [.font: font]))
+            title.append(NSAttributedString(attachment: attachment))
+        }
+        // The tab title goes on a second line of the item's own title rather than in `subtitle`: AppKit
+        // sizes a long `subtitle` as if it wrapped, making that row taller and dropping its dot.
+        if let subtitle = line.subtitle {
+            title.append(NSAttributedString(string: "\n" + subtitle, attributes: [
+                .font: subtitleFont, .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.tabStops = [NSTextTab(textAlignment: .right, location: tab)]
+        title.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: title.length))
+        return title
+    }
+
+    static func titleFont(_ style: SessionStyle) -> NSFont {
+        let size = NSFont.menuFont(ofSize: 0).pointSize
+        return style == .waiting ? NSFont.boldSystemFont(ofSize: size) : NSFont.menuFont(ofSize: size)
+    }
+
+    /// The directory, suffix and detail: the row's first line without its badge.
+    static func firstLine(_ line: SessionLine) -> NSMutableAttributedString {
+        let size = NSFont.menuFont(ofSize: 0).pointSize
+        let title = NSMutableAttributedString(string: line.title, attributes: [.font: titleFont(line.style)])
+        let secondary: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: size), .foregroundColor: NSColor.secondaryLabelColor]
+        if let suffix = line.suffix { title.append(NSAttributedString(string: " " + suffix, attributes: secondary)) }
+        if let detail = line.detail {
+            var attributes = secondary
+            if line.style == .waiting { attributes[.foregroundColor] = NSColor.systemOrange }
+            title.append(NSAttributedString(string: "  " + detail, attributes: attributes))
+        }
+        return title
+    }
+
+    /// Where every row's badge ends: right of the widest first line plus a gap and the widest badge, and
+    /// no further left than the widest tab title, so the badges share one right edge.
+    static func badgeTab(_ items: [MenuItemModel]) -> CGFloat {
+        var first: CGFloat = 0, badge: CGFloat = 0, subtitle: CGFloat = 0
+        for case .session(let line) in items {
+            first = max(first, firstLine(line).size().width)
+            if let text = MenuBuilder.badgeText(line) { badge = max(badge, badgeImage(text).size.width) }
+            if let text = line.subtitle {
+                subtitle = max(subtitle, NSAttributedString(string: text, attributes: [.font: subtitleFont]).size().width)
+            }
+        }
+        return max(first + 24 + badge, subtitle).rounded(.up)
+    }
+
+    static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+
+    /// The badge: `text` in a grey capsule, redrawn in the menu's current appearance.
+    static func badgeImage(_ text: String) -> NSImage {
+        let attributes: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: NSColor.labelColor]
+        let textSize = NSAttributedString(string: text, attributes: attributes).size()
+        let height: CGFloat = 18
+        let size = NSSize(width: max(height, (textSize.width + 14).rounded(.up)), height: height)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.labelColor.withAlphaComponent(0.12).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: height / 2, yRadius: height / 2).fill()
+            let origin = NSPoint(x: (rect.width - textSize.width) / 2, y: (rect.height - textSize.height) / 2)
+            NSAttributedString(string: text, attributes: attributes).draw(at: origin)
+            return true
+        }
+        // VoiceOver reads the count, as it did from the system badge.
+        image.accessibilityDescription = text
+        return image
+    }
+
+    static let subtitleFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+
+    /// The eight-pointed star: four strokes through a centre, filling `rect`.
+    static func drawMark(in rect: NSRect, color: NSColor, lineWidth: CGFloat) {
+        let centre = NSPoint(x: rect.midX, y: rect.midY)
+        let radius = rect.width / 2 - lineWidth / 2
+        let path = NSBezierPath()
+        path.lineWidth = lineWidth
+        path.lineCapStyle = .round
+        for angle in [90.0, 45.0, 0.0, -45.0] {
+            let radians = angle * .pi / 180
+            let dx = radius * CGFloat(cos(radians)), dy = radius * CGFloat(sin(radians))
+            path.move(to: NSPoint(x: centre.x - dx, y: centre.y - dy))
+            path.line(to: NSPoint(x: centre.x + dx, y: centre.y + dy))
+        }
+        color.setStroke()
+        path.stroke()
+    }
+
+    /// At rest: the star alone, in orange.
+    static let restingMark: NSImage = {
+        let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+            drawMark(in: rect.insetBy(dx: 1, dy: 1), color: .systemOrange, lineWidth: 1.7)
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }()
+
+    /// When sessions wait: an orange rounded pill holding the mark and the count in white.
+    static func waitingPill(_ count: Int) -> NSImage {
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let text = NSAttributedString(string: "\(count)", attributes: [
+            .font: font, .foregroundColor: NSColor.white,
+        ])
+        let textSize = text.size()
+        let height: CGFloat = 17, mark: CGFloat = 11, padding: CGFloat = 6, gap: CGFloat = 4
+        let width = (padding + mark + gap + textSize.width + padding).rounded(.up)
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+            NSColor.systemOrange.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: height / 2, yRadius: height / 2).fill()
+            drawMark(in: NSRect(x: padding, y: (height - mark) / 2, width: mark, height: mark), color: .white, lineWidth: 1.6)
+            text.draw(at: NSPoint(x: padding + mark + gap, y: (height - textSize.height) / 2))
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    static var dots: [String: NSImage] = [:]
+
+    /// The state dot: filled orange (waiting), filled blue (busy), an empty grey ring otherwise. macOS
+    /// centres an item's image across all its lines, so for a row with a tab title on its second line
+    /// the image is as tall as both lines and the dot is drawn level with the first.
+    static func dot(_ style: SessionStyle, twoLine: Bool) -> NSImage {
+        let key = "\(style.rawValue)-\(twoLine)"
+        if let cached = dots[key] { return cached }
+        let layout = NSLayoutManager()
+        let titleLine = layout.defaultLineHeight(for: NSFont.menuFont(ofSize: 0))
+        let subtitleLine = layout.defaultLineHeight(for: subtitleFont)
+        // StageKeeper's menu dots: a 12-point image with a 10-point dot (Palette.dot, 1-point inset).
+        let box: CGFloat = 12
+        let height = twoLine ? (titleLine + subtitleLine).rounded(.up) : box
+        let image = NSImage(size: NSSize(width: box, height: height), flipped: true) { _ in
+            let top = twoLine ? (titleLine - box) / 2 : 0
+            let rect = NSRect(x: 0, y: top, width: box, height: box).insetBy(dx: 1, dy: 1)
+            switch style {
+            case .waiting:
+                NSColor.systemOrange.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+            case .busy:
+                NSColor.systemBlue.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+            case .idle, .other:
+                NSColor.secondaryLabelColor.setStroke()
+                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
+                ring.lineWidth = 1.5
+                ring.stroke()
+            }
+            return true
+        }
+        dots[key] = image
+        return image
+    }
+
+    /// Called by AppKit just before the menu appears: sweep the sessions and read the tab titles now,
+    /// so a closed or renamed tab shows at once. Titles are waited for at most 0.8 s; a slower
+    /// read keeps the previous titles until it arrives, and is then applied by the usual update rules.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let snapshot = monitor.sweepNow()
+        latest = snapshot
+        lastTitleFetch = Date()
+        titledPids = Set(snapshot.ttys.keys)
+        titleGeneration += 1
+        let generation = titleGeneration
+        if let fresh = TabTitles.fetch(
+            snapshot: snapshot, runner: OsascriptRunner(), previous: titles, within: 0.8, on: openTitleQueue,
+            late: { [weak self] late in
+                DispatchQueue.main.async { self?.applyTitles(late, generation: generation) }
+            })
+        {
+            titles = fresh
+        }
+        menuOpen = false
+        render(snapshot)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        menuOpen = true
+    }
+
+    var lastTitleFetch = Date.distantPast
+    var titledPids: Set<Int32> = []
+
+    /// Fetches titles in the background when the set of sessions changes, and otherwise at most once a
+    /// minute, so they are usually in place before the menu opens.
+    func refreshTitlesIfDue(_ snapshot: Snapshot) {
+        let pids = Set(snapshot.ttys.keys)
+        guard pids != titledPids || Date().timeIntervalSince(lastTitleFetch) > 60 else { return }
+        titledPids = pids
+        fetchTitles()
+    }
+
+    /// Reads tab titles from each terminal app with a live session, off the main thread, then re-renders.
+    /// An app whose script fails (for example, Automation denied) keeps the titles it had.
+    func fetchTitles() {
+        lastTitleFetch = Date()
+        titleGeneration += 1
+        let generation = titleGeneration
+        let snapshot = latest
+        let previous = titles
+        titleQueue.async { [weak self] in
+            let byPid = TabTitles.fetch(snapshot: snapshot, runner: OsascriptRunner(), previous: previous)
+            DispatchQueue.main.async { self?.applyTitles(byPid, generation: generation) }
+        }
+    }
+
+    /// Applies a read's titles unless a later read has started since.
+    func applyTitles(_ byPid: [Int32: String], generation: Int) {
+        guard generation == titleGeneration, byPid != titles else { return }
+        titles = byPid
+        render(latest)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuOpen = false
+        guard rebuildWhenClosed else { return }
+        rebuildWhenClosed = false
+        // AppKit sends the chosen item's action after `menuDidClose`; rebuild only once it has gone out.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.render(self.latest)
+        }
+    }
+
+    /// Focuses the session's terminal on a background queue; osascript can wait on a permission prompt.
+    @objc func rowClicked(_ sender: NSMenuItem) {
+        guard let pid = (sender.representedObject as? NSNumber)?.int32Value else { return }
+        let app = latest.terminals[pid]
+        let tty = latest.ttys[pid]
+        focusQueue.async { [weak self] in
+            guard let self else { return }
+            let before = self.focus.messages
+            self.focus.focus(pid: pid, app: app, tty: tty)
+            if self.focus.messages != before {
+                DispatchQueue.main.async { self.render(self.latest) }
+            }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var controller: MenuBarController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let home = ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        controller = MenuBarController(monitor: Monitor(home: home, processes: SystemProcessTable()))
+    }
+}
+
+/// Runs the menu-bar app until it quits.
+func runMenuBar() -> Never {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    app.run()
+    exit(0)
+}

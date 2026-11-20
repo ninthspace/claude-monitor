@@ -1,0 +1,7 @@
+{
+  "app": "Ghostty",
+  "tty": "/dev/ttys999",
+  "exitStatus": 0,
+  "stdout": "no match\n",
+  "stderr": ""
+}

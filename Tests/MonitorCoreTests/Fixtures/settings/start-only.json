@@ -1,0 +1,25 @@
+{
+  "theme": "dark",
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "printf '\\a'"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x \"/Users/example/.local/bin/claude-monitor\" ] && \"/Users/example/.local/bin/claude-monitor\" hook; exit 0"
+          }
+        ]
+      }
+    ]
+  }
+}

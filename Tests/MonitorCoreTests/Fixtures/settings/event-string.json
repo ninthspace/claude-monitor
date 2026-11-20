@@ -1,0 +1,16 @@
+{
+  "theme": "dark",
+  "hooks": {
+    "SubagentStart": "/usr/bin/true",
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/true"
+          }
+        ]
+      }
+    ]
+  }
+}

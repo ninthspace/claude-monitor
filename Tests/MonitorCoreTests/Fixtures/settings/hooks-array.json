@@ -1,0 +1,9 @@
+{
+  "theme": "dark",
+  "hooks": [
+    {
+      "type": "command",
+      "command": "/usr/bin/true"
+    }
+  ]
+}
