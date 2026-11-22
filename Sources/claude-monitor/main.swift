@@ -84,6 +84,38 @@ case "debug-screenshot":
         exit(1)
     }
     exit(0)
+case "update":
+    // update [--check]: compares with the checkout's remote, and without --check installs a newer version.
+    let options = arguments.dropFirst()
+    guard options.allSatisfy({ $0 == "--check" }) else {
+        FileHandle.standardError.write(Data("usage: claude-monitor update [--check]\n".utf8))
+        exit(64)
+    }
+    guard let installed = InstalledBuild.running else {
+        FileHandle.standardError.write(Data(
+            "claude-monitor: this copy was not installed by install.sh from a git checkout, so it cannot update itself\n".utf8))
+        exit(1)
+    }
+    switch Updates.check(installed: installed, git: SystemGit(), fetch: true) {
+    case .failed(let reason):
+        FileHandle.standardError.write(Data("claude-monitor: update check failed: \(reason)\n".utf8))
+        exit(1)
+    case .upToDate(let version):
+        print("Claude Monitor \(version) is up to date.")
+        exit(0)
+    case .available(let version, let latest, let target):
+        print("Update available: \(version) → \(latest)")
+        if options.contains("--check") { exit(0) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [installed.checkout.appendingPathComponent("scripts/update.sh").path, target]
+        do { try process.run() } catch {
+            FileHandle.standardError.write(Data("claude-monitor: \(error)\n".utf8))
+            exit(1)
+        }
+        process.waitUntilExit()
+        exit(process.terminationStatus)
+    }
 case "menu":
     runMenuBar()
 default:

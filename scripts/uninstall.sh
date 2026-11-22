@@ -20,6 +20,8 @@ fi
 
 if [ -z "$NO_LAUNCH" ]; then
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+    # The job the menu's Install Update starts, if one is still loaded.
+    launchctl bootout "gui/$(id -u)/$LABEL.update" 2>/dev/null || true
     pkill -f 'ClaudeMonitor.app/Contents/MacOS/claude-monitor$' 2>/dev/null || true
 fi
 

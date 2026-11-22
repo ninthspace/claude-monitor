@@ -22,10 +22,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     let openTitleQueue = DispatchQueue(label: "claude-monitor.titles.open", attributes: .concurrent)
     /// Numbers each title read; a result is applied only if no later read has started.
     var titleGeneration = 0
+    let updates: UpdateController
 
-    init(monitor: Monitor) {
+    init(monitor: Monitor, home: URL) {
         self.monitor = monitor
+        updates = UpdateController(home: home)
         super.init()
+        updates.onChange = { [weak self] in
+            guard let self else { return }
+            self.render(self.latest)
+        }
         statusItem.menu = NSMenu()
         statusItem.menu?.delegate = self
         render(Snapshot.empty)
@@ -36,6 +42,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             monitor?.sweepNowAsync()
         }
         monitor.start()
+        updates.start()
     }
 
     func render(_ snapshot: Snapshot) {
@@ -50,7 +57,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             button.toolTip = snapshot.title.count.map { "Claude Monitor: \($0) waiting" } ?? "Claude Monitor"
         }
         guard let menu = statusItem.menu else { return }
-        let items = MenuBuilder.items(snapshot: snapshot, messages: focus.messages, titles: titles)
+        let items = MenuBuilder.items(
+            snapshot: snapshot, messages: focus.messages, titles: titles, update: updates.state)
         switch MenuBuilder.update(from: shownItems, to: items, menuOpen: menuOpen) {
         case .none: return
         case .inPlace: updateInPlace(menu, items)
@@ -80,6 +88,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 let menuItem = NSMenuItem(title: text, action: nil, keyEquivalent: "")
                 menuItem.isEnabled = false
                 menu.addItem(menuItem)
+            case .command(let command, let text, let enabled):
+                let menuItem = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+                configure(menuItem, command, enabled: enabled)
+                menu.addItem(menuItem)
             case .separator:
                 menu.addItem(.separator())
             case .quit:
@@ -104,10 +116,31 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 }
             case .info(let text):
                 menuItem.title = text
+            case .command(let command, let text, let enabled):
+                menuItem.title = text
+                configure(menuItem, command, enabled: enabled)
             case .separator, .quit:
                 break
             }
             index += 1
+        }
+    }
+
+    /// A command item: clickable only when enabled, since the menu enables any item with an action.
+    func configure(_ item: NSMenuItem, _ command: MenuCommand, enabled: Bool) {
+        item.representedObject = command.rawValue
+        item.target = self
+        item.action = enabled ? #selector(commandClicked(_:)) : nil
+    }
+
+    @objc func commandClicked(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let command = MenuCommand(rawValue: raw) else { return }
+        // After the menu has closed, so an alert doesn't open over it.
+        DispatchQueue.main.async { [weak self] in
+            switch command {
+            case .checkForUpdates: self?.updates.checkByHand()
+            case .installUpdate: self?.updates.installByHand()
+            }
         }
     }
 
@@ -379,7 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let home = ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.homeDirectoryForCurrentUser
-        controller = MenuBarController(monitor: Monitor(home: home, processes: SystemProcessTable()))
+        controller = MenuBarController(monitor: Monitor(home: home, processes: SystemProcessTable()), home: home)
     }
 }
 

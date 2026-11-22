@@ -27,6 +27,7 @@ struct MenuLineTests {
             case .session(let line): return String(line.row.pid)
             case .separator: return "—"
             case .info(let text): return text
+            case .command(_, let text, _): return text
             case .quit: return "quit"
             }
         }

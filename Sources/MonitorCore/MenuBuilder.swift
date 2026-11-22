@@ -31,8 +31,24 @@ public struct SessionLine: Sendable, Equatable {
 public enum MenuItemModel: Sendable, Equatable {
     case session(SessionLine)
     case info(String)
+    /// A clickable item that is not a session, and whether it can be clicked now.
+    case command(MenuCommand, String, enabled: Bool)
     case separator
     case quit
+}
+
+/// What a `.command` item does.
+public enum MenuCommand: String, Sendable, Equatable {
+    case checkForUpdates, installUpdate
+}
+
+/// Where update checking stands, for the menu.
+public enum UpdateMenuState: Sendable, Equatable {
+    case idle
+    case checking
+    /// A newer version, shown as `latest`.
+    case available(latest: String)
+    case installing
 }
 
 public enum MenuBuilder {
@@ -54,7 +70,8 @@ public enum MenuBuilder {
     /// Waiting rows first and a separator after them, then the other rows, each group A to Z, then the
     /// notices and Quit. `messages` holds a row's permission message by pid.
     public static func items(
-        snapshot: Snapshot, messages: [Int32: String] = [:], titles: [Int32: String] = [:]
+        snapshot: Snapshot, messages: [Int32: String] = [:], titles: [Int32: String] = [:],
+        update: UpdateMenuState? = nil
     ) -> [MenuItemModel] {
         let lines = snapshot.rows.map { row -> SessionLine in
             var line = line(row, message: messages[row.pid])
@@ -69,8 +86,27 @@ public enum MenuBuilder {
         if snapshot.rows.isEmpty { items.append(.info(noSessions)) }
         if !snapshot.hooksInstalled { items.append(.info(hooksNotInstalled)) }
         items.append(.separator)
+        if let update { items += updateItems(update) }
         items.append(.quit)
         return items
+    }
+
+    public static let checkForUpdates = "Check for Updates…"
+    public static let checkingForUpdates = "Checking for Updates…"
+    public static let installingUpdate = "Installing Update…"
+
+    /// The update items above Quit: an install item when a newer version is known, then the check item.
+    static func updateItems(_ state: UpdateMenuState) -> [MenuItemModel] {
+        switch state {
+        case .idle: return [.command(.checkForUpdates, checkForUpdates, enabled: true)]
+        case .checking: return [.command(.checkForUpdates, checkingForUpdates, enabled: false)]
+        case .available(let latest):
+            return [
+                .command(.installUpdate, "Update Available: Install \(latest)…", enabled: true),
+                .command(.checkForUpdates, checkForUpdates, enabled: true),
+            ]
+        case .installing: return [.command(.installUpdate, installingUpdate, enabled: false)]
+        }
     }
 
     /// A to Z by directory ignoring case, then by the short name telling sessions in one directory apart,
@@ -143,6 +179,7 @@ public enum MenuBuilder {
             switch item {
             case .session(let line): return line.message.map { "\(text(line))  {\($0)}" } ?? text(line)
             case .info(let text): return text
+            case .command(_, let text, let enabled): return enabled ? text : "(\(text))"
             case .separator: return "—"
             case .quit: return "Quit"
             }
@@ -176,6 +213,7 @@ extension MenuBuilder {
                 // A message adds a menu item and a subtitle adds a line: both change the menu's height.
                 return "session" + (line.message == nil ? "" : "+message") + (line.subtitle == nil ? "" : "+subtitle")
             case .info: return "info"
+            case .command(let command, _, _): return "command-\(command.rawValue)"
             case .separator: return "separator"
             case .quit: return "quit"
             }

@@ -33,6 +33,17 @@ To remove it, run `./scripts/uninstall.sh`. It takes the hooks out of `settings.
 
 `install.sh` and `uninstall.sh` take every path from `HOME`. With `CLAUDE_MONITOR_NO_LAUNCH=1` they leave launchd and running processes alone, so they can be tried against a temporary `HOME`.
 
+## Updates
+
+Claude Monitor updates by rebuilding from the checkout it was installed from, the same way `install.sh` installs it. A downloaded build would carry a different signature, and macOS would then ask again for the Automation permission. `install.sh` records the version (`git describe --tags --always`), the commit and the checkout's path in the app's `Info.plist`.
+
+A check runs `git fetch --tags` in the checkout, over HTTPS when the remote is a GitHub SSH address (a public repository needs no SSH key, and port 22 can be blocked), and over SSH if that fails. When the repository has release tags (`v1.2.3` or `1.2.3`), an update is a tag newer than any the installed commit contains, so commits after the newest tag are not offered. With no release tags, an update is `origin/main` having commits the installed commit lacks.
+
+- **By hand:** `claude-monitor update --check` says whether an update is available. `claude-monitor update` also installs it. Check for Updates… in the menu does the same, and asks before installing.
+- **Automatically:** about once a day the app checks in the background. When there is an update the menu shows Update Available: Install …. It installs only when you click it, since installing restarts the app. To turn the daily check off: `defaults write local.claude-monitor AutomaticUpdateChecks -bool false`.
+
+Installing runs `scripts/update.sh`. It fast-forwards `main` to the update, then runs `install.sh`, which rebuilds, re-signs and restarts the app. It stops without changing anything when the checkout is on another branch, has uncommitted changes to tracked files, or has local commits that make a fast-forward impossible. From the menu it runs as its own launchd job, `local.claude-monitor.update`, because `install.sh` stops the app's own job and everything in it. Its output goes to `~/.claude/monitor/update.log`, and if it fails the app says why.
+
 ## The menu-bar item
 
 - **Nothing waiting:** an orange eight-pointed star.
@@ -50,6 +61,8 @@ Sessions that are waiting for you come first, in bold with an orange dot, above 
 - **Badge:** the number of subagents the session is running, and `▸` with the number of background shells (started with `run_in_background`), when there are any, in a grey capsule at the right of the row's first line. The badges of all rows share one right edge. The shell count is as of the end of the session's last turn.
 - **Second line:** the title of the session's terminal tab: the name you gave the tab, or else the title Claude sets to the session's topic. Titles over 60 characters are cut with "…".
 - **Tooltip:** the session's full directory, its terminal app, and the descriptions of its background tasks.
+
+Below the sessions are Check for Updates… and, when an update is available, Update Available: Install …. While a check or an install runs, its item says so and can't be clicked.
 
 The last item is Quit Claude Monitor. It has no ⌘Q shortcut, because a menu item with a shortcut makes macOS keep a column for it at the right of every row, which would leave a gap after the badges.
 

@@ -32,7 +32,7 @@ enum Screenshot {
         snapshot.rows = RowModel.rows(sessions, counts: counts, terminals: [:], background: background)
         snapshot.hooksInstalled = true
         snapshot.title = Summary.title(attention: Summary.attentionCount(sessions))
-        return MenuBuilder.items(snapshot: snapshot, titles: titles)
+        return MenuBuilder.items(snapshot: snapshot, titles: titles, update: .idle)
     }
 
     /// Writes a PNG at twice the point size, in the light or dark appearance.
@@ -49,7 +49,7 @@ enum Screenshot {
             switch item {
             case .session(let line): return (line.subtitle == nil ? titleLine : titleLine + subtitleLine) + 6
             case .separator: return 11
-            case .info, .quit: return titleLine + 6
+            case .info, .command, .quit: return titleLine + 6
             }
         }
         let barHeight: CGFloat = 26, gap: CGFloat = 6, margin: CGFloat = 20
@@ -124,6 +124,11 @@ enum Screenshot {
                 case .info(let text):
                     NSAttributedString(string: text, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.secondaryLabelColor])
                         .draw(at: NSPoint(x: rowRect.minX + titleX, y: rowRect.minY + 3))
+                case .command(_, let text, let enabled):
+                    NSAttributedString(string: text, attributes: [
+                        .font: NSFont.menuFont(ofSize: 0),
+                        .foregroundColor: enabled ? NSColor.labelColor : NSColor.secondaryLabelColor,
+                    ]).draw(at: NSPoint(x: rowRect.minX + 14, y: rowRect.minY + 3))
                 case .quit:
                     NSAttributedString(string: "Quit Claude Monitor", attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.labelColor])
                         .draw(at: NSPoint(x: rowRect.minX + 14, y: rowRect.minY + 3))
