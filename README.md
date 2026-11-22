@@ -62,7 +62,7 @@ Sessions that are waiting for you come first, in bold with an orange dot, above 
 - **Second line:** the title of the session's terminal tab: the name you gave the tab, or else the title Claude sets to the session's topic. Titles over 60 characters are cut with "…".
 - **Tooltip:** the session's full directory, its terminal app, and the descriptions of its background tasks.
 
-Below the sessions are Check for Updates… and, when an update is available, Update Available: Install …. While a check or an install runs, its item says so and can't be clicked.
+Below the sessions are Check for Updates… and, when an update is available, Update Available: Install …. While a check or an install runs, its item says so and can't be clicked. Below them, greyed, is the installed version (`Version v1.2.3`, or a commit such as `Version e9fd7e1` before the first release tag).
 
 The last item is Quit Claude Monitor. It has no ⌘Q shortcut, because a menu item with a shortcut makes macOS keep a column for it at the right of every row, which would leave a gap after the badges.
 

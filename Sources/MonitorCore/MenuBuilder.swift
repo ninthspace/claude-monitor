@@ -68,10 +68,10 @@ public enum MenuBuilder {
     }
 
     /// Waiting rows first and a separator after them, then the other rows, each group A to Z, then the
-    /// notices and Quit. `messages` holds a row's permission message by pid.
+    /// notices, the update items, the installed version (greyed) and Quit. `messages` holds a row's permission message by pid.
     public static func items(
         snapshot: Snapshot, messages: [Int32: String] = [:], titles: [Int32: String] = [:],
-        update: UpdateMenuState? = nil
+        update: UpdateMenuState? = nil, version: String? = nil
     ) -> [MenuItemModel] {
         let lines = snapshot.rows.map { row -> SessionLine in
             var line = line(row, message: messages[row.pid])
@@ -87,6 +87,7 @@ public enum MenuBuilder {
         if !snapshot.hooksInstalled { items.append(.info(hooksNotInstalled)) }
         items.append(.separator)
         if let update { items += updateItems(update) }
+        if let version { items.append(.info("Version \(version)")) }
         items.append(.quit)
         return items
     }

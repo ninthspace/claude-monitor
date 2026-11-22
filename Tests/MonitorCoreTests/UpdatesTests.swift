@@ -168,6 +168,13 @@ struct UpdatesTests {
         ])
         #expect(MenuBuilder.items(snapshot: snapshot, update: .installing).suffix(2)
             == [.command(.installUpdate, "Installing Update…", enabled: false), .quit])
+        // The installed version, greyed, follows the update items whatever their state.
+        #expect(MenuBuilder.items(snapshot: snapshot, update: .idle, version: "e9fd7e1").suffix(3) == [
+            .command(.checkForUpdates, "Check for Updates…", enabled: true), .info("Version e9fd7e1"), .quit,
+        ])
+        #expect(MenuBuilder.items(snapshot: snapshot, update: .installing, version: "v1.0.0").suffix(3) == [
+            .command(.installUpdate, "Installing Update…", enabled: false), .info("Version v1.0.0"), .quit,
+        ])
         // Checking and back changes only text, so an open menu updates in place.
         let idle = MenuBuilder.items(snapshot: snapshot, update: .idle)
         let checking = MenuBuilder.items(snapshot: snapshot, update: .checking)

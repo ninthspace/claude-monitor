@@ -32,7 +32,7 @@ enum Screenshot {
         snapshot.rows = RowModel.rows(sessions, counts: counts, terminals: [:], background: background)
         snapshot.hooksInstalled = true
         snapshot.title = Summary.title(attention: Summary.attentionCount(sessions))
-        return MenuBuilder.items(snapshot: snapshot, titles: titles, update: .idle)
+        return MenuBuilder.items(snapshot: snapshot, titles: titles, update: .idle, version: "v0.1.0")
     }
 
     /// Writes a PNG at twice the point size, in the light or dark appearance.

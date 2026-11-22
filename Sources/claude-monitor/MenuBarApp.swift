@@ -58,7 +58,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         guard let menu = statusItem.menu else { return }
         let items = MenuBuilder.items(
-            snapshot: snapshot, messages: focus.messages, titles: titles, update: updates.state)
+            snapshot: snapshot, messages: focus.messages, titles: titles, update: updates.state,
+            version: updates.installed?.version)
         switch MenuBuilder.update(from: shownItems, to: items, menuOpen: menuOpen) {
         case .none: return
         case .inPlace: updateInPlace(menu, items)
