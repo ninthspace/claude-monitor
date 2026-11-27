@@ -18,9 +18,11 @@ public struct SessionsFile: Codable, Equatable, Sendable {
         public var displayName: String
         /// The terminal app's name, or nil when the session's terminal is unknown.
         public var terminal: String?
+        /// Running subagents, or nil when the hooks cannot report them.
+        public var subagents: Int? = nil
 
         enum CodingKeys: String, CodingKey {
-            case pid, sessionId, cwd, folder, state, waitingFor, title, displayName, terminal
+            case pid, sessionId, cwd, folder, state, waitingFor, title, displayName, terminal, subagents
         }
 
         // Optional fields are written as null rather than left out, so readers see every key.
@@ -35,6 +37,7 @@ public struct SessionsFile: Codable, Equatable, Sendable {
             try c.encode(title, forKey: .title)
             try c.encode(displayName, forKey: .displayName)
             try c.encode(terminal, forKey: .terminal)
+            try c.encode(subagents, forKey: .subagents)
         }
     }
 
@@ -48,13 +51,15 @@ public struct SessionsFile: Codable, Equatable, Sendable {
     /// Builds the file's content from a sweep's snapshot and the tab titles by pid. Sessions are ordered
     /// alphabetically by display name ignoring case, then by pid.
     public static func encode(snapshot: Snapshot, titles: [Int32: String], appPid: Int32, now: Date) -> SessionsFile {
+        let subagents = Dictionary(snapshot.rows.map { ($0.pid, $0.subagentCount) }, uniquingKeysWith: { a, _ in a })
         let entries = snapshot.sessions.map { session -> Entry in
             let folder = URL(fileURLWithPath: session.cwd).lastPathComponent
             let title = titles[session.pid]
             return Entry(
                 pid: session.pid, sessionId: session.sessionId, cwd: session.cwd, folder: folder,
                 state: session.status, waitingFor: session.waitingFor, title: title,
-                displayName: title ?? folder, terminal: snapshot.terminals[session.pid]?.name)
+                displayName: title ?? folder, terminal: snapshot.terminals[session.pid]?.name,
+                subagents: subagents[session.pid] ?? nil)
         }
         // Alphabetical by display name, ignoring case, then by pid; waiting sessions are not grouped first.
         let sorted = entries.sorted { a, b in
