@@ -50,6 +50,8 @@ if [ -e "$APP" ]; then
     mv "$APP" "$STAGE/previous.app"
 fi
 mv "$NEW" "$APP"
+# Register the app so its claude-monitor:// links open it.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
 
 mkdir -p "$(dirname "$BIN_LINK")"
 ln -sf "$APP/Contents/MacOS/claude-monitor" "$BIN_LINK"

@@ -96,7 +96,7 @@ If the tab cannot be found, as for a session inside tmux or over ssh, or the ter
 
 The first click on a session in each terminal app asks for Automation permission. If you deny it, the row says "Allow Claude Monitor to control {app} in System Settings › Privacy & Security › Automation" until a later click works.
 
-Tab titles are read the same way, in the background: when the menu opens, when sessions start or end, and at most once a minute otherwise.
+Tab titles are read the same way, in the background: when the menu opens, when sessions start or end, when a session's state changes (at most once a second), and once a minute otherwise.
 
 ## Command line
 
@@ -105,6 +105,9 @@ claude-monitor                    Run the menu-bar app (also what the app runs).
 claude-monitor hook               Read one hook payload on stdin and update the subagent store.
 claude-monitor install-hooks      Add the hooks to ~/.claude/settings.json.
 claude-monitor uninstall-hooks    Remove them.
+claude-monitor focus <pid>        Ask the running app to bring that session's terminal tab forward,
+                                  as clicking its menu row does (opens claude-monitor://focus/<pid>).
+claude-monitor sessions --json    Print ~/.claude/monitor/sessions.json, which the app writes, with appRunning added.
 claude-monitor debug-menu [--titles]
                                   Print the menu as text, with tab titles when asked.
 claude-monitor debug-screenshot <path.png> [--dark]
@@ -113,12 +116,15 @@ claude-monitor debug-screenshot <path.png> [--dark]
 
 `install-hooks` and `uninstall-hooks` stop with an error, and leave `settings.json` untouched, when it is not valid JSON (comments are not allowed) or its `hooks` are not shaped as Claude Code expects. They keep the file's permissions and write through a symbolic link to its target.
 
+Other tools can open the link `claude-monitor://focus/<pid>` themselves (`open -g claude-monitor://focus/<pid>`); the app is registered for it when `install.sh` runs. A pid with no live session is ignored and logged.
+
 ## Files
 
 - `~/.claude/sessions/*.json`: written by Claude Code, read by Claude Monitor.
 - `~/.claude/settings.json`: the four hooks.
 - `~/.claude/monitor/subagents/`: the subagent store the hooks write.
 - `~/.claude/monitor/hooks-installed-at`: when the hooks were first installed.
+- `~/.claude/monitor/sessions.json`: written by the app after each change: every live session with its state, tab title and terminal, in alphabetical order of display name (tab title, else folder), for other tools such as a Stream Deck plugin. `claude-monitor sessions --json` prints it.
 
 ## Development
 

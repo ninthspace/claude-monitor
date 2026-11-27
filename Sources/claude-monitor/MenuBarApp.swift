@@ -36,7 +36,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         statusItem.menu?.delegate = self
         render(Snapshot.empty)
         monitor.onSnapshot = { [weak self] snapshot in
-            DispatchQueue.main.async { self?.render(snapshot) }
+            DispatchQueue.main.async { self?.received(snapshot) }
         }
         wakeObserver = WakeObserver(center: NSWorkspace.shared.notificationCenter) { [weak monitor] in
             monitor?.sweepNowAsync()
@@ -49,6 +49,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         latest = snapshot
         refreshTitlesIfDue(snapshot)
         focus.keepMessages(for: Set(snapshot.sessions.map(\.pid)))
+        SessionsFile.write(
+            SessionsFile.encode(
+                snapshot: snapshot, titles: titles, appPid: ProcessInfo.processInfo.processIdentifier, now: Date()),
+            to: monitor.monitorDirectory)
         if let button = statusItem.button {
             button.title = ""
             button.attributedTitle = NSAttributedString(string: "")
@@ -327,8 +331,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         let snapshot = monitor.sweepNow()
         latest = snapshot
-        lastTitleFetch = Date()
-        titledPids = Set(snapshot.ttys.keys)
+        titleRefresh.read(TitleRefresh.states(snapshot), at: Date())
         titleGeneration += 1
         let generation = titleGeneration
         if let fresh = TabTitles.fetch(
@@ -347,22 +350,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menuOpen = true
     }
 
-    var lastTitleFetch = Date.distantPast
-    var titledPids: Set<Int32> = []
+    var titleRefresh = TitleRefresh.Tracker()
 
-    /// Fetches titles in the background when the set of sessions changes, and otherwise at most once a
-    /// minute, so they are usually in place before the menu opens.
+    /// Fetches titles in the background when the set of sessions changes, when a session's state changes
+    /// (at most once a second), and otherwise once a minute, so they are usually in place before the menu
+    /// opens and reach `sessions.json` soon after Claude renames a tab.
     func refreshTitlesIfDue(_ snapshot: Snapshot) {
-        let pids = Set(snapshot.ttys.keys)
-        guard pids != titledPids || Date().timeIntervalSince(lastTitleFetch) > 60 else { return }
-        titledPids = pids
+        guard titleRefresh.shouldRead(TitleRefresh.states(snapshot), now: Date()) else { return }
         fetchTitles()
     }
 
     /// Reads tab titles from each terminal app with a live session, off the main thread, then re-renders.
     /// An app whose script fails (for example, Automation denied) keeps the titles it had.
     func fetchTitles() {
-        lastTitleFetch = Date()
         titleGeneration += 1
         let generation = titleGeneration
         let snapshot = latest
@@ -392,6 +392,33 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     /// Focuses the session's terminal on a background queue; osascript can wait on a permission prompt.
+    /// Links received before the first sweep, held until it arrives.
+    var focusLinks = FocusURL.Queue()
+    var swept = false
+
+    func received(_ snapshot: Snapshot) {
+        render(snapshot)
+        guard !swept else { return }
+        swept = true
+        focusLinks.snapshotArrived(snapshot, focus: focusSession, log: { message in NSLog("%@", message) })
+    }
+
+    /// `claude-monitor://focus/<pid>` links, from `claude-monitor focus <pid>` and other tools.
+    func open(_ url: URL) {
+        focusLinks.receive(url, snapshot: swept ? latest : nil, focus: focusSession, log: { message in NSLog("%@", message) })
+    }
+
+    func focusSession(_ session: Session, _ app: TerminalApp?, _ tty: String?) {
+        focusQueue.async { [weak self] in
+            guard let self else { return }
+            let before = self.focus.messages
+            self.focus.focus(pid: session.pid, app: app, tty: tty)
+            if self.focus.messages != before {
+                DispatchQueue.main.async { self.render(self.latest) }
+            }
+        }
+    }
+
     @objc func rowClicked(_ sender: NSMenuItem) {
         guard let pid = (sender.representedObject as? NSNumber)?.int32Value else { return }
         let app = latest.terminals[pid]
@@ -414,6 +441,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let home = ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.homeDirectoryForCurrentUser
         controller = MenuBarController(monitor: Monitor(home: home, processes: SystemProcessTable()), home: home)
+        for url in pendingURLs { controller?.open(url) }
+        pendingURLs = []
+    }
+
+    /// Links that arrive before the controller exists (the link that launched the app).
+    var pendingURLs: [URL] = []
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if let controller { controller.open(url) } else { pendingURLs.append(url) }
+        }
     }
 }
 

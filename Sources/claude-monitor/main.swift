@@ -84,6 +84,25 @@ case "debug-screenshot":
         exit(1)
     }
     exit(0)
+case "focus":
+    // Asks the running app to bring a session's terminal tab forward; the app holds the Automation permission.
+    guard arguments.count == 2, Int32(arguments[1]) != nil else {
+        FileHandle.standardError.write(Data("usage: claude-monitor focus <pid>\n".utf8))
+        exit(64)
+    }
+    let open = Process()
+    open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    open.arguments = ["-g", "claude-monitor://focus/\(arguments[1])"]
+    do { try open.run(); open.waitUntilExit() } catch { exit(1) }
+    exit(open.terminationStatus)
+case "sessions":
+    // Prints ~/.claude/monitor/sessions.json, which the app writes, with appRunning added.
+    let home = ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ?? FileManager.default.homeDirectoryForCurrentUser
+    let stateFile = home.appendingPathComponent(".claude/monitor/sessions.json")
+    let result = SessionsCommand.render(stateFile: stateFile) { AppCheck.isApp(pid: $0, ownPid: getpid()) }
+    print(result.output)
+    exit(result.status)
 case "update":
     // update [--check]: compares with the checkout's remote, and without --check installs a newer version.
     let options = arguments.dropFirst()
