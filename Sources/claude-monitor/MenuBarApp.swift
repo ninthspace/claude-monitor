@@ -291,7 +291,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     static var dots: [String: NSImage] = [:]
 
-    /// The state dot: filled orange (waiting), filled blue (busy), an empty grey ring otherwise. macOS
+    /// The state dot: filled orange (waiting), filled teal (a subagent or background shell running),
+    /// filled blue (busy), an empty grey ring otherwise. macOS
     /// centres an item's image across all its lines, so for a row with a tab title on its second line
     /// the image is as tall as both lines and the dot is drawn level with the first.
     static func dot(_ style: SessionStyle, twoLine: Bool) -> NSImage {
@@ -309,6 +310,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             switch style {
             case .waiting:
                 NSColor.systemOrange.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+            case .background:
+                NSColor.systemTeal.setFill()
                 NSBezierPath(ovalIn: rect).fill()
             case .busy:
                 NSColor.systemBlue.setFill()

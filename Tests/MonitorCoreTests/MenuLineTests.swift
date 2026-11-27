@@ -85,6 +85,19 @@ struct MenuLineTests {
         #expect(MenuBuilder.line(Self.row(1, "idle", directory: "lbox", terminal: RowModel.noTerminal), message: nil).tooltip == "/w/lbox\nno terminal found")
     }
 
+    @Test("A row that is not waiting is background when a subagent runs or its status is shell; waiting wins")
+    func backgroundStyle() {
+        let agents = MenuBuilder.line(Self.row(1, "idle", subagents: .count(1)), message: nil)
+        #expect(agents.style == .background && agents.detail == nil)
+        #expect(MenuBuilder.line(Self.row(1, "busy", subagents: .count(2)), message: nil).style == .background)
+        let shell = MenuBuilder.line(Self.row(1, "shell"), message: nil)
+        #expect(shell.style == .background && shell.detail == nil)
+        #expect(MenuBuilder.line(Self.row(1, "waiting", subagents: .count(3)), message: nil).style == .waiting)
+        #expect(MenuBuilder.line(Self.row(1, "busy", subagents: .count(0)), message: nil).style == .busy)
+        #expect(MenuBuilder.line(Self.row(1, "idle", subagents: .unknown), message: nil).style == .idle)
+        #expect(MenuBuilder.text(shell).hasPrefix("◉ "))
+    }
+
     @Test("RowModel carries status, waitingFor and the known subagent count into each row")
     func rowCarriesFields() {
         let session = Session(pid: 9, sessionId: "s9", cwd: "/w/x", status: "waiting", waitingFor: "input needed")

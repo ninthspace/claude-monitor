@@ -1,8 +1,9 @@
 import Foundation
 
-/// How a session row is marked.
+/// How a session row is marked. `background`: not waiting, and a subagent or a background shell is
+/// running (subagent count above 0, or Claude Code's status `shell`) — the Work Deck's teal rule.
 public enum SessionStyle: String, Sendable, Equatable {
-    case waiting, busy, idle, other
+    case waiting, background, busy, idle, other
 }
 
 /// One session row of the menu.
@@ -132,6 +133,7 @@ public enum MenuBuilder {
         let style: SessionStyle
         switch row.status {
         case "waiting": style = .waiting
+        case _ where (row.subagentCount ?? 0) > 0 || row.status == "shell": style = .background
         case "busy": style = .busy
         case "idle": style = .idle
         default: style = .other
@@ -141,7 +143,7 @@ public enum MenuBuilder {
         // The dot, bold title and pinned place already say a session waits; only other reasons are shown.
         case .waiting: detail = row.waitingFor.flatMap { $0.isEmpty || $0 == "input needed" ? nil : $0 }
         case .other: detail = row.status.isEmpty ? nil : row.status
-        case .busy, .idle: detail = nil
+        case .background, .busy, .idle: detail = nil
         }
         let suffix = row.name.map { name in
             name.hasPrefix(row.directory + "-") ? String(name.dropFirst(row.directory.count + 1)) : name
@@ -162,6 +164,7 @@ public enum MenuBuilder {
         let mark: String
         switch line.style {
         case .waiting: mark = "●!"
+        case .background: mark = "◉ "
         case .busy: mark = "● "
         case .idle, .other: mark = "○ "
         }
