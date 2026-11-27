@@ -23,7 +23,7 @@ The picture is drawn by `claude-monitor debug-screenshot` from made-up sessions,
 - `~/Applications/ClaudeMonitor.app`: the menu-bar app.
 - `~/.local/bin/claude-monitor`: the command-line tool, a link to the binary inside the app.
 - `~/Library/LaunchAgents/local.claude-monitor.plist`: opens the app at login.
-- Four hooks in `~/.claude/settings.json`: `SubagentStart`, `SubagentStop` and `SessionEnd`, which keep the subagent count, and `Stop`, which records each session's background tasks at the end of every turn. Before it changes the file, `install.sh` writes a backup beside it named `settings.json.claude-monitor-backup-<date>`. Every other key and hook is left as it was, though the file is rewritten with its keys sorted. A second install changes nothing when the hooks are already there.
+- Four hooks in `~/.claude/settings.json`: `SubagentStart`, `SubagentStop` and `SessionEnd`, which keep the subagent count, and `Stop`, which records each session's background tasks at the end of every turn and whether the turn's reply ended with a question. Before it changes the file, `install.sh` writes a backup beside it named `settings.json.claude-monitor-backup-<date>`. Every other key and hook is left as it was, though the file is rewritten with its keys sorted. A second install changes nothing when the hooks are already there.
 
 Reinstalling replaces the app and restarts it. The new app is built and signed beside the old one and then swapped in, so a hook that runs during the reinstall never runs a half-copied binary.
 
@@ -74,7 +74,7 @@ The menu keeps the size it opened with: a change that adds or removes a line whi
 
 Claude Code writes a file for each running session to `~/.claude/sessions/<pid>.json`, with its directory, its state (`waiting`, `busy`, `idle`) and when the state last changed. Claude Monitor reads these files every 2 seconds, and at once when one changes. A file counts only while its process runs and that process started when the file says it did, so a file left behind by a crashed session, or a pid reused by another process, is ignored. A file that cannot be read for a moment keeps its last good state.
 
-A session counts as needing attention only when its state is `waiting`.
+A session counts as needing attention only when its state is `waiting`. An `idle` session whose last reply ended with `?` (ignoring trailing whitespace and Markdown marks) is shown as `waiting` with the detail `question`, in the menu, the count and `sessions.json`, until its next turn. The `Stop` hook records the question; one recorded more than 10 seconds before the session last changed state, as after an interrupted turn, is ignored.
 
 ## Subagent count
 

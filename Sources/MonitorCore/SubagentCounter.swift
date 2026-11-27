@@ -121,4 +121,29 @@ public enum SubagentCounter {
         else { return [] }
         return tasks.map { $0["description"] ?? $0["command"] ?? "background task" }
     }
+
+    /// When the session's last turn ended with a question, from the marker `Stop` writes; nil when it did not.
+    public static func questionAskedAt(store: URL, sessionId: String) -> Date? {
+        fileModificationTime(store.appendingPathComponent(sessionId).appendingPathComponent(HookHandler.questionName))
+    }
+}
+
+/// Idle sessions whose last reply asked a question are shown as waiting.
+public enum Questions {
+    /// How much earlier than the session's last state change the question may have been recorded and still count.
+    /// `Stop` runs as the turn ends, so the session turns idle at about the same time.
+    public static let tolerance: TimeInterval = 10
+
+    /// The sessions with each idle one whose question is current turned to `waiting`, `waitingFor` "question".
+    /// A question older than the session's last state change (an interrupted later turn) does not count.
+    public static func apply(_ sessions: [Session], askedAt: (Session) -> Date?) -> [Session] {
+        sessions.map { session in
+            guard session.status == "idle", let asked = askedAt(session) else { return session }
+            if let changed = session.statusUpdatedAt, asked < changed.addingTimeInterval(-tolerance) { return session }
+            var shown = session
+            shown.status = "waiting"
+            shown.waitingFor = "question"
+            return shown
+        }
+    }
 }

@@ -19,6 +19,8 @@ public enum HookHandler {
     public static let tempPrefix = ".tmp-"
     /// The session's running background tasks, as a JSON array; absent when there are none.
     public static let backgroundName = ".background"
+    /// Present when the session's last turn ended with a reply whose last character is `?`; modified at that turn's end.
+    public static let questionName = ".question"
 
     public static func handle(stdin: Data, store: URL, now: Date) -> HookOutcome {
         guard let payload = (try? JSONSerialization.jsonObject(with: stdin)) as? [String: Any] else {
@@ -29,7 +31,7 @@ public enum HookHandler {
         case "SubagentStart": return start(payload, store: store)
         case "SubagentStop": return stop(payload, store: store, now: now)
         case "SessionEnd": return end(payload, store: store)
-        case "Stop": return background(payload, store: store)
+        case "Stop": return background(payload, store: store, now: now)
         default: return .ignored("unknown event \(event)")
         }
     }
@@ -91,8 +93,10 @@ public enum HookHandler {
     }
 
     /// A turn's `Stop` lists the session's background tasks: record the running shells, or remove the record.
-    static func background(_ payload: [String: Any], store: URL) -> HookOutcome {
+    /// It also records whether the turn's last reply ends with a question.
+    static func background(_ payload: [String: Any], store: URL, now: Date) -> HookOutcome {
         guard let session = validID(payload["session_id"]) else { return .ignored("bad session_id") }
+        recordQuestion(payload["last_assistant_message"] as? String, directory: store.appendingPathComponent(session, isDirectory: true), now: now)
         guard let tasks = payload["background_tasks"] as? [Any] else { return .ignored("no background_tasks") }
         let running: [[String: String]] = tasks.compactMap { item in
             guard let task = item as? [String: Any] else { return nil }
@@ -126,6 +130,26 @@ public enum HookHandler {
             try? fm.removeItem(at: temp)
             return .ignored("write failed")
         }
+    }
+
+    /// Whether a reply ends with a question: its last character, after whitespace and trailing Markdown
+    /// emphasis or code marks, is `?`.
+    public static func endsWithQuestion(_ message: String) -> Bool {
+        let trimmed = message.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "*_`")))
+        return trimmed.hasSuffix("?")
+    }
+
+    /// Writes the question marker, modified at `now`, when the reply ends with a question, and removes it otherwise.
+    static func recordQuestion(_ message: String?, directory: URL, now: Date) {
+        let fm = FileManager.default
+        let marker = directory.appendingPathComponent(questionName)
+        guard let message, endsWithQuestion(message) else {
+            try? fm.removeItem(at: marker)
+            return
+        }
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard fm.createFile(atPath: marker.path, contents: Data()) else { return }
+        try? fm.setAttributes([.modificationDate: now], ofItemAtPath: marker.path)
     }
 
     static func end(_ payload: [String: Any], store: URL) -> HookOutcome {

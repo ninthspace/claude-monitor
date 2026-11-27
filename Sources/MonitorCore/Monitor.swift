@@ -110,15 +110,17 @@ public final class Monitor: @unchecked Sendable {
             now: now, stat: SubagentCounter.fileModificationTime)
         SubagentCounter.cleanup(store: store, live: live, now: now)
         var background: [String: [String]] = [:]
+        var shown = live
         if installed {
             for session in live {
                 background[session.sessionId] = SubagentCounter.backgroundTasks(store: store, sessionId: session.sessionId)
             }
+            shown = Questions.apply(live) { SubagentCounter.questionAskedAt(store: store, sessionId: $0.sessionId) }
         }
-        let rows = RowModel.rows(live, counts: counts, terminals: terminals.mapValues(\.name), background: background)
+        let rows = RowModel.rows(shown, counts: counts, terminals: terminals.mapValues(\.name), background: background)
         current = Snapshot(
-            rows: rows, title: Summary.title(attention: Summary.attentionCount(live)), hooksInstalled: installed,
-            sessions: live, terminals: terminals, ttys: ttys)
+            rows: rows, title: Summary.title(attention: Summary.attentionCount(shown)), hooksInstalled: installed,
+            sessions: shown, terminals: terminals, ttys: ttys)
         onSnapshot?(current)
     }
 
