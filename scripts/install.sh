@@ -28,6 +28,7 @@ NEW="$STAGE/ClaudeMonitor.app"
 mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources"
 cp .build/release/claude-monitor "$NEW/Contents/MacOS/claude-monitor"
 cp Resources/Info.plist "$NEW/Contents/Info.plist"
+cp Resources/AppIcon.icns "$NEW/Contents/Resources/AppIcon.icns"
 
 # Record the version, commit and checkout this was built from, for update checks. Written before
 # signing, since the signature covers Info.plist.

@@ -8,6 +8,8 @@
     <string>Claude Monitor</string>
     <key>CFBundleDisplayName</key>
     <string>Claude Monitor</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleExecutable</key>
     <string>claude-monitor</string>
     <key>CFBundlePackageType</key>
