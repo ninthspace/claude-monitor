@@ -26,6 +26,8 @@ public struct SessionLine: Sendable, Equatable {
     public var message: String?
     /// The terminal tab's title, shown on a second line.
     public var subtitle: String? = nil
+    /// The session's terminal app has no tab with its tty: clicking the row offers to end the session.
+    public var tabless = false
 }
 
 /// One item of the status item's menu.
@@ -55,6 +57,8 @@ public enum UpdateMenuState: Sendable, Equatable {
 public enum MenuBuilder {
     public static let hooksNotInstalled = "Hooks not installed — run install.sh"
     public static let noSessions = "No Claude sessions"
+    /// The second line of a session whose terminal tab is gone.
+    public static let noTab = "No terminal tab — click to end this session"
     /// Marks the background-task count in a row's badge.
     public static let shellMark = "▸"
 
@@ -72,11 +76,16 @@ public enum MenuBuilder {
     /// notices, the update items, the installed version (greyed) and Quit. `messages` holds a row's permission message by pid.
     public static func items(
         snapshot: Snapshot, messages: [Int32: String] = [:], titles: [Int32: String] = [:],
-        update: UpdateMenuState? = nil, version: String? = nil
+        tabless: Set<Int32> = [], update: UpdateMenuState? = nil, version: String? = nil
     ) -> [MenuItemModel] {
         let lines = snapshot.rows.map { row -> SessionLine in
             var line = line(row, message: messages[row.pid])
             line.subtitle = titles[row.pid].map(shortened)
+            if tabless.contains(row.pid) {
+                line.tabless = true
+                line.subtitle = noTab
+                line.tooltip += "\nNo terminal tab has this session's tty"
+            }
             return line
         }
         let waiting = lines.filter { $0.style == .waiting }.sorted(by: alphabetical)

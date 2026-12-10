@@ -77,29 +77,46 @@ public enum TabTitles {
         return titles
     }
 
-    /// Titles by pid for the snapshot's sessions: one script per terminal app, each session's tty looked up
-    /// in its app's output. An app whose script fails keeps the titles in `previous`; sessions no longer
-    /// live are dropped.
-    public static func fetch(snapshot: Snapshot, runner: ScriptRunner, previous: [Int32: String] = [:]) -> [Int32: String] {
-        var byPid = previous.filter { snapshot.ttys[$0.key] != nil }
+    /// Every tty the output lists, whether or not its title is empty.
+    public static func ttys(_ output: String) -> Set<String> {
+        var ttys: Set<String> = []
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard let tabIndex = line.firstIndex(of: "\t") else { continue }
+            let tty = line[..<tabIndex].trimmingCharacters(in: .whitespaces)
+            if !tty.isEmpty { ttys.insert(tty) }
+        }
+        return ttys
+    }
+
+    /// Titles and tabless sessions by pid for the snapshot's sessions: one script per terminal app, each
+    /// session's tty looked up in its app's output. A session is tabless when its app's script succeeded
+    /// and listed no terminal with its tty. An app whose script fails keeps what `previous` says about its
+    /// sessions; sessions no longer live are dropped.
+    public static func fetch(snapshot: Snapshot, runner: ScriptRunner, previous: TabRead = TabRead()) -> TabRead {
+        var read = TabRead(
+            titles: previous.titles.filter { snapshot.ttys[$0.key] != nil },
+            tabless: previous.tabless.filter { snapshot.ttys[$0] != nil })
         for app in Set(snapshot.terminals.values) {
             guard let script = script(app: app) else { continue }
             let result = runner.run(script)
             guard result.exitStatus == 0 else { continue }
             let byTty = parse(result.stdout)
+            let listed = ttys(result.stdout)
             for (pid, terminal) in snapshot.terminals where terminal == app {
-                if let tty = snapshot.ttys[pid] { byPid[pid] = byTty[tty] }
+                guard let tty = snapshot.ttys[pid] else { continue }
+                read.titles[pid] = byTty[tty]
+                if listed.contains(tty) { read.tabless.remove(pid) } else { read.tabless.insert(pid) }
             }
         }
-        return byPid
+        return read
     }
 
     /// `fetch`, waited for at most `timeout` seconds; nil when it takes longer. The fetch still finishes
     /// on its own queue, and `late` receives its result.
     public static func fetch(
-        snapshot: Snapshot, runner: ScriptRunner, previous: [Int32: String], within timeout: TimeInterval,
-        on queue: DispatchQueue, late: @escaping @Sendable ([Int32: String]) -> Void
-    ) -> [Int32: String]? {
+        snapshot: Snapshot, runner: ScriptRunner, previous: TabRead, within timeout: TimeInterval,
+        on queue: DispatchQueue, late: @escaping @Sendable (TabRead) -> Void
+    ) -> TabRead? {
         let box = ResultBox()
         let done = DispatchSemaphore(value: 0)
         queue.async {
@@ -112,14 +129,26 @@ public enum TabTitles {
     }
 }
 
+/// What one read of the terminal apps found: each session's tab title, and the sessions whose terminal
+/// app has no tab with their tty (the tab was closed but the process still runs).
+public struct TabRead: Sendable, Equatable {
+    public var titles: [Int32: String]
+    public var tabless: Set<Int32>
+
+    public init(titles: [Int32: String] = [:], tabless: Set<Int32> = []) {
+        self.titles = titles
+        self.tabless = tabless
+    }
+}
+
 /// Hands a background result either to the waiting caller or, once the caller has given up, to `late`.
 final class ResultBox: @unchecked Sendable {
     let lock = NSLock()
-    var value: [Int32: String]?
+    var value: TabRead?
     var gaveUp = false
 
     /// Stores the result; true when the caller gave up and it must go to `late`.
-    func deliver(_ result: [Int32: String]) -> Bool {
+    func deliver(_ result: TabRead) -> Bool {
         lock.lock(); defer { lock.unlock() }
         value = result
         return gaveUp

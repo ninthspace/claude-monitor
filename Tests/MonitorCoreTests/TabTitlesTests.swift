@@ -57,8 +57,10 @@ struct TabTitlesTests {
                 return (1, "", "Not authorized to send Apple events to iTerm. (-1743)")
             }
         }
-        let titles = TabTitles.fetch(snapshot: Self.snapshot(), runner: Runner(), previous: [12: "Kept", 99: "Gone"])
-        #expect(titles == [10: "First", 11: "Second", 12: "Kept"])
+        let read = TabTitles.fetch(
+            snapshot: Self.snapshot(), runner: Runner(), previous: TabRead(titles: [12: "Kept", 99: "Gone"]))
+        #expect(read.titles == [10: "First", 11: "Second", 12: "Kept"])
+        #expect(read.tabless.isEmpty)
     }
 
     @Test("fetch within a timeout returns the titles when the read is quick, and nil plus a late delivery when it is slow")
@@ -72,16 +74,56 @@ struct TabTitlesTests {
             }
         }
         let queue = DispatchQueue(label: "test.titles")
-        let quick = TabTitles.fetch(snapshot: Self.snapshot(), runner: Runner(10_000), previous: [:], within: 0.5,
+        let quick = TabTitles.fetch(snapshot: Self.snapshot(), runner: Runner(10_000), previous: TabRead(), within: 0.5,
                                     on: queue, late: { _ in Issue.record("quick read delivered late") })
-        #expect(quick?[10] == "Fresh")
+        #expect(quick?.titles[10] == "Fresh")
         let lateArrived = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var lateTitles: [Int32: String] = [:]
-        let slow = TabTitles.fetch(snapshot: Self.snapshot(), runner: Runner(300_000), previous: [:], within: 0.1,
-                                   on: queue, late: { lateTitles = $0; lateArrived.signal() })
+        let slow = TabTitles.fetch(snapshot: Self.snapshot(), runner: Runner(300_000), previous: TabRead(), within: 0.1,
+                                   on: queue, late: { lateTitles = $0.titles; lateArrived.signal() })
         #expect(slow == nil)
         #expect(lateArrived.wait(timeout: .now() + 5) == .success)
         #expect(lateTitles[10] == "Fresh")
+    }
+
+    @Test("A session is tabless when its app's read succeeds without its tty; a tty with an empty title still has a tab")
+    func tabless() {
+        final class Runner: ScriptRunner, @unchecked Sendable {
+            let ghostty: String
+            init(_ ghostty: String) { self.ghostty = ghostty }
+            func run(_ script: String) -> (exitStatus: Int32, stdout: String, stderr: String) {
+                if script.contains("Ghostty") { return (0, ghostty, "") }
+                return (1, "", "Not authorized to send Apple events to iTerm. (-1743)")
+            }
+        }
+        // ttys010 has a tab with an empty title; ttys011 is not listed.
+        let read = TabTitles.fetch(
+            snapshot: Self.snapshot(), runner: Runner("/dev/ttys010\t\n/dev/ttys099\tOther\n"),
+            previous: TabRead(tabless: [12, 99]))
+        #expect(read.tabless == [11, 12], "11 missing from Ghostty; 12 kept because iTerm's read failed; 99 ended")
+        #expect(read.titles.isEmpty)
+        // The tab comes back: the session is no longer tabless.
+        let again = TabTitles.fetch(
+            snapshot: Self.snapshot(), runner: Runner("/dev/ttys010\tA\n/dev/ttys011\tB\n"), previous: read)
+        #expect(again.tabless == [12])
+        // Ghostty with no windows at all: every Ghostty session is tabless.
+        #expect(TabTitles.fetch(snapshot: Self.snapshot(), runner: Runner(""), previous: TabRead()).tabless == [10, 11])
+    }
+
+    @Test("A tabless row shows the no-tab line and tooltip in place of a title; others are unchanged")
+    func tablessRows() {
+        var snapshot = Snapshot.empty
+        snapshot.hooksInstalled = true
+        snapshot.rows = [MenuLineTests.row(1, "idle"), MenuLineTests.row(2, "idle")]
+        let items = MenuBuilder.items(snapshot: snapshot, titles: [1: "Stale", 2: "Topic"], tabless: [1])
+        guard case .session(let first) = items[0], case .session(let second) = items[1] else {
+            Issue.record("session items"); return
+        }
+        #expect(first.tabless)
+        #expect(first.subtitle == MenuBuilder.noTab)
+        #expect(first.tooltip.hasSuffix("No terminal tab has this session's tty"))
+        #expect(!second.tabless)
+        #expect(second.subtitle == "Topic")
     }
 
     @Test("A title over 60 characters is cut to 59 and an ellipsis; one of 60 or fewer is kept")

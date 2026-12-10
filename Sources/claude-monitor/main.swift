@@ -67,9 +67,9 @@ case "debug-menu":
     let home = ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         ?? FileManager.default.homeDirectoryForCurrentUser
     let snapshot = Monitor(home: home, processes: SystemProcessTable()).sweepNow()
-    let titles = arguments.contains("--titles") ? TabTitles.fetch(snapshot: snapshot, runner: OsascriptRunner()) : [:]
+    let tabs = arguments.contains("--titles") ? TabTitles.fetch(snapshot: snapshot, runner: OsascriptRunner()) : TabRead()
     print("Title: \(snapshot.title.text)\(snapshot.title.alert ? " (alert)" : "")")
-    for line in MenuBuilder.lines(MenuBuilder.items(snapshot: snapshot, titles: titles)) { print(line) }
+    for line in MenuBuilder.lines(MenuBuilder.items(snapshot: snapshot, titles: tabs.titles, tabless: tabs.tabless)) { print(line) }
     exit(0)
 case "debug-screenshot":
     // Draws the menu for made-up sessions to a PNG: debug-screenshot <path> [--dark].

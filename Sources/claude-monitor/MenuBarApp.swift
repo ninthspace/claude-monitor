@@ -15,8 +15,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var rebuildWhenClosed = false
     /// The right-aligned tab stop each row's badge ends at, shared so the badges line up.
     var badgeTab: CGFloat = 0
-    /// Tab titles by pid: read when the menu opens, when the sessions change, and once a minute.
-    var titles: [Int32: String] = [:]
+    /// Tab titles and tabless sessions by pid: read when the menu opens, when the sessions change, and once a minute.
+    var tabs = TabRead()
     let titleQueue = DispatchQueue(label: "claude-monitor.titles")
     /// The read made when the menu is clicked runs here, so it never waits behind a background read.
     let openTitleQueue = DispatchQueue(label: "claude-monitor.titles.open", attributes: .concurrent)
@@ -51,7 +51,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         focus.keepMessages(for: Set(snapshot.sessions.map(\.pid)))
         SessionsFile.write(
             SessionsFile.encode(
-                snapshot: snapshot, titles: titles, appPid: ProcessInfo.processInfo.processIdentifier, now: Date()),
+                snapshot: snapshot, titles: tabs.titles, appPid: ProcessInfo.processInfo.processIdentifier, now: Date()),
             to: monitor.monitorDirectory)
         if let button = statusItem.button {
             button.title = ""
@@ -62,7 +62,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         guard let menu = statusItem.menu else { return }
         let items = MenuBuilder.items(
-            snapshot: snapshot, messages: focus.messages, titles: titles, update: updates.state,
+            snapshot: snapshot, messages: focus.messages, titles: tabs.titles, tabless: tabs.tabless, update: updates.state,
             version: updates.installed?.version)
         switch MenuBuilder.update(from: shownItems, to: items, menuOpen: menuOpen) {
         case .none: return
@@ -339,12 +339,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         titleGeneration += 1
         let generation = titleGeneration
         if let fresh = TabTitles.fetch(
-            snapshot: snapshot, runner: OsascriptRunner(), previous: titles, within: 0.8, on: openTitleQueue,
+            snapshot: snapshot, runner: OsascriptRunner(), previous: tabs, within: 0.8, on: openTitleQueue,
             late: { [weak self] late in
                 DispatchQueue.main.async { self?.applyTitles(late, generation: generation) }
             })
         {
-            titles = fresh
+            tabs = fresh
         }
         menuOpen = false
         render(snapshot)
@@ -370,17 +370,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         titleGeneration += 1
         let generation = titleGeneration
         let snapshot = latest
-        let previous = titles
+        let previous = tabs
         titleQueue.async { [weak self] in
-            let byPid = TabTitles.fetch(snapshot: snapshot, runner: OsascriptRunner(), previous: previous)
-            DispatchQueue.main.async { self?.applyTitles(byPid, generation: generation) }
+            let read = TabTitles.fetch(snapshot: snapshot, runner: OsascriptRunner(), previous: previous)
+            DispatchQueue.main.async { self?.applyTitles(read, generation: generation) }
         }
     }
 
     /// Applies a read's titles unless a later read has started since.
-    func applyTitles(_ byPid: [Int32: String], generation: Int) {
-        guard generation == titleGeneration, byPid != titles else { return }
-        titles = byPid
+    func applyTitles(_ read: TabRead, generation: Int) {
+        guard generation == titleGeneration, read != tabs else { return }
+        tabs = read
         render(latest)
     }
 
@@ -425,6 +425,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc func rowClicked(_ sender: NSMenuItem) {
         guard let pid = (sender.representedObject as? NSNumber)?.int32Value else { return }
+        if tabs.tabless.contains(pid), let session = latest.sessions.first(where: { $0.pid == pid }) {
+            // After the menu has closed, so the alert doesn't open over it.
+            DispatchQueue.main.async { [weak self] in self?.offerToEnd(session) }
+            return
+        }
         let app = latest.terminals[pid]
         let tty = latest.ttys[pid]
         focusQueue.async { [weak self] in
@@ -435,6 +440,33 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 DispatchQueue.main.async { self.render(self.latest) }
             }
         }
+    }
+}
+
+extension MenuBarController {
+    /// Asks before ending a session whose terminal tab is gone, then sends it SIGTERM, as closing its
+    /// tab would have. The session is looked up again first, so a pid reused since the menu opened is
+    /// never signalled.
+    func offerToEnd(_ session: Session) {
+        let name = session.name ?? URL(fileURLWithPath: session.cwd).lastPathComponent
+        let alert = NSAlert()
+        alert.messageText = "End the Claude session \u{201C}\(name)\u{201D}?"
+        alert.informativeText = """
+            No terminal tab shows this session, so it can't be brought to the front. \
+            Ending it stops its Claude process (pid \(session.pid)) in \(session.cwd).
+            """
+        alert.addButton(withTitle: "End Session")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let current = monitor.sweepNow()
+        guard current.sessions.contains(where: { $0.pid == session.pid && $0.sessionId == session.sessionId }) else {
+            return
+        }
+        if kill(session.pid, SIGTERM) != 0 {
+            NSLog("claude-monitor: could not end pid %d: %s", session.pid, strerror(errno))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.monitor.sweepNowAsync() }
     }
 }
 
