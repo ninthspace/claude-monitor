@@ -31,6 +31,12 @@
             </array>
         </dict>
     </array>
+    <!-- The claude-monitor:// links this build answers, for tools that write them. -->
+    <key>ClaudeMonitorLinks</key>
+    <array>
+        <string>focus</string>
+        <string>open</string>
+    </array>
     <key>LSUIElement</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>

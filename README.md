@@ -118,6 +118,8 @@ claude-monitor debug-screenshot <path.png> [--dark]
 
 Other tools can open the link `claude-monitor://focus/<pid>` themselves (`open -g claude-monitor://focus/<pid>`); the app is registered for it when `install.sh` runs. A pid with no live session is ignored and logged.
 
+The link `claude-monitor://open?path=<folder>` takes a folder instead, percent-encoded, with `~` for your home folder. It brings forward the tab of a session running in that folder, or in one inside it; of several, the one that changed state last. With none, it opens a new tab or window (the terminal app decides) there in the terminal app your sessions use, or else in Ghostty, iTerm or Terminal, whichever is installed first in that order. A path that is not a folder is ignored and logged. The link never runs a command. The app's `Info.plist` lists the links it answers under `ClaudeMonitorLinks`, so a tool can check before writing one.
+
 ## Files
 
 - `~/.claude/sessions/*.json`: written by Claude Code, read by Claude Monitor.

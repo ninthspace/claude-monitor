@@ -405,11 +405,40 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard !swept else { return }
         swept = true
         focusLinks.snapshotArrived(snapshot, focus: focusSession, log: { message in NSLog("%@", message) })
+        for url in folderLinks { openFolder(url) }
+        folderLinks = []
     }
 
-    /// `claude-monitor://focus/<pid>` links, from `claude-monitor focus <pid>` and other tools.
+    /// Folder links received before the first sweep, held until it arrives.
+    var folderLinks: [URL] = []
+
+    /// `claude-monitor://focus/<pid>` links, from `claude-monitor focus <pid>` and other tools, and
+    /// `claude-monitor://open?path=<folder>` links, from pages that list folders.
     func open(_ url: URL) {
+        if url.host == FolderURL.host {
+            if swept { openFolder(url) } else { folderLinks.append(url) }
+            return
+        }
         focusLinks.receive(url, snapshot: swept ? latest : nil, focus: focusSession, log: { message in NSLog("%@", message) })
+    }
+
+    func openFolder(_ url: URL) {
+        let installed = ["com.mitchellh.ghostty", "com.googlecode.iterm2", "com.apple.Terminal"].compactMap { id in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map {
+                TerminalApp(bundlePath: $0.path, name: $0.deletingPathExtension().lastPathComponent, bundleIdentifier: id)
+            }
+        }
+        let action = FolderURL.action(
+            url, snapshot: latest, home: FileManager.default.homeDirectoryForCurrentUser, installed: installed)
+        switch action {
+        case .focus(let session): focusSession(session, latest.terminals[session.pid], latest.ttys[session.pid])
+        case .ignore(let reason): NSLog("%@", reason)
+        case .open(let path, let app):
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            process.arguments = FolderURL.openArguments(path: path, app: app)
+            do { try process.run() } catch { NSLog("Could not open %@: %@", path, error.localizedDescription) }
+        }
     }
 
     func focusSession(_ session: Session, _ app: TerminalApp?, _ tty: String?) {
