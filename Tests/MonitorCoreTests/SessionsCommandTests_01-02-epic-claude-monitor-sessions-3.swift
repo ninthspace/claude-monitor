@@ -208,7 +208,7 @@ struct SessionsCommandTests_01_02_epic_claude_monitor_sessions_3 {
 
     /// The `claude-monitor` executable built beside the test bundle, with symlinks resolved.
     static var appExecutable: String {
-        Bundle.module.bundleURL.deletingLastPathComponent().appendingPathComponent("claude-monitor")
+        builtExecutable
             .resolvingSymlinksInPath().path
     }
 

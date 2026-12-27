@@ -16,7 +16,7 @@ import Testing
 private enum S0101Story2Integration {
     /// The executable built beside the test bundle (probed in Story 1).
     static var executable: URL {
-        Bundle.module.bundleURL.deletingLastPathComponent().appendingPathComponent("claude-monitor")
+        builtExecutable
     }
 
     static func spawnSleep() throws -> Process {

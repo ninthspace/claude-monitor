@@ -17,7 +17,7 @@ private enum S0102Story1Integration {
 
     /// The executable built beside the test bundle.
     static var executable: URL {
-        Bundle.module.bundleURL.deletingLastPathComponent().appendingPathComponent("claude-monitor")
+        builtExecutable
     }
 
     static func requireExecutable() throws {

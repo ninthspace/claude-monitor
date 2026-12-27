@@ -18,6 +18,8 @@ BIN_LINK="$HOME/.local/bin/claude-monitor"
 NO_LAUNCH="${CLAUDE_MONITOR_NO_LAUNCH:-}"
 
 swift build -c release
+# Asked for, since where it is differs between Swift versions.
+BUILT="$(swift build -c release --show-bin-path)/claude-monitor"
 
 # Assemble and sign the new bundle beside the old one, then swap it in with a rename, so a
 # hook never runs a half-copied or unsigned binary. The hook command skips a missing binary.
@@ -26,7 +28,7 @@ STAGE="$(mktemp -d "$HOME/Applications/.claude-monitor-stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 NEW="$STAGE/ClaudeMonitor.app"
 mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources"
-cp .build/release/claude-monitor "$NEW/Contents/MacOS/claude-monitor"
+cp "$BUILT" "$NEW/Contents/MacOS/claude-monitor"
 cp Resources/Info.plist "$NEW/Contents/Info.plist"
 cp Resources/AppIcon.icns "$NEW/Contents/Resources/AppIcon.icns"
 

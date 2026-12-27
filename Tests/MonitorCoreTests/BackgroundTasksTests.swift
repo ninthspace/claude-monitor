@@ -116,7 +116,7 @@ struct BackgroundTasksTests {
 
     @Test("The CLI's install-hooks adds four groups and uninstall-hooks removes all four")
     func cliInstallsAndRemovesFour() throws {
-        let binary = Bundle.module.bundleURL.deletingLastPathComponent().appendingPathComponent("claude-monitor")
+        let binary = builtExecutable
         try #require(FileManager.default.isExecutableFile(atPath: binary.path))
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("bgcli-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude"), withIntermediateDirectories: true)

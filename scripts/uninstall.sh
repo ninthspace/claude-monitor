@@ -31,5 +31,5 @@ if [ "$HOOKS" = "removed" ]; then
     echo "Removed Claude Monitor and its hooks."
 else
     echo "Removed Claude Monitor. The app was missing, so its hooks were left in $HOME/.claude/settings.json;"
-    echo "they do nothing without the app. Run '.build/release/claude-monitor uninstall-hooks' from the repository to remove them."
+    echo "they do nothing without the app. Run 'swift run -c release claude-monitor uninstall-hooks' from the repository to remove them."
 fi

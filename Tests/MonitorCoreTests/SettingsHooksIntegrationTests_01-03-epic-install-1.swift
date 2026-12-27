@@ -18,7 +18,7 @@ private enum S0103Story1Integration {
     typealias H = S0103Story1
 
     static var executable: URL {
-        Bundle.module.bundleURL.deletingLastPathComponent().appendingPathComponent("claude-monitor")
+        builtExecutable
     }
 
     static func requireExecutable() throws {

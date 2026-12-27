@@ -4,7 +4,7 @@ import Testing
 /// `claude-monitor focus` with a bad argument prints its usage and exits 64, as the other usage errors do.
 @Suite struct FocusCommandTests {
     static var executable: URL {
-        Bundle.module.bundleURL.deletingLastPathComponent().appendingPathComponent("claude-monitor")
+        builtExecutable
     }
 
     @Test(arguments: [["focus"], ["focus", "abc"], ["focus", "1", "2"]])

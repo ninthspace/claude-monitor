@@ -21,7 +21,7 @@ private enum S0102Story2Sweep {
     static let entryCount = 20
 
     static var executable: URL {
-        Bundle.module.bundleURL.deletingLastPathComponent().appendingPathComponent("claude-monitor")
+        builtExecutable
     }
 
     static func requireExecutable() throws {
